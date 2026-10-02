@@ -19,7 +19,65 @@ typedef struct{
 commandEntry history[100]; //array to store all commands used
 int count=0; //no of commands given
 
+int length(int n) {
+    //length of integer
+    if (n == 0) {
+        return 1;
+    }
+    int l = 0;
+    n = abs(n);
+    while (n > 0) {
+        n /= 10;
+        l++;
+    }
+    return l;
+}
 
+void show_history(){
+    //show history with S.No and Command
+    int c=length(count);
+    for (int i = 0; i < count; i++){
+        printf("%*s",c-length(i)," ");
+        printf("%d   %s\n", i+1, history[i].command);
+    }
+}
+void display_info(){
+    int c=length(count);
+    if (c>3){
+        printf("%*s", c-3,"");
+    }
+    printf("PID   Start_time                 Duration   Commmand\n");
+    for (int i = 0; i < count; i++){
+        int l=length(i);
+        if (l<3 && c<3){
+            printf("%*s",3-l," ");
+        }
+        else if (c>3){
+            printf("%*s",c-l," ");
+        }
+        char *t = ctime(&history[i].start);
+        t[strcspn(t, "\n")] = '\0';
+
+        for (int j = 0; j < history[i].pid_count; j++){
+            printf("%d ",history[i].pids[j]);
+        }
+        printf("   %s   %f   %s\n", t, history[i].duration, history[i].command);
+    }
+}
+void cleanup_history(){
+    //cleanup history pid mallocs
+    for (int i = 0; i < count; i++){
+        if (history[i].pids != NULL){
+            free(history[i].pids);
+        }
+    }
+}
+static void my_handler(int signal){
+    printf("caught ctrl+c/ SIGINT signal\n");
+    display_info();
+    cleanup_history();
+    exit(0);
+}
 /*Parses a command string into a NULL-terminated argument array for execvp()*/
 char** read_command(char* command){
 
@@ -62,6 +120,10 @@ static void log_to_history(pid_t* pids, int pid_count, struct timeval *start, st
 static int run_single_command(char* cmd_str) {
 
     char** args = read_command(cmd_str); // Split command string into individual argument tokens
+	if (args[0] == NULL) {
+    free(args);
+    return 1;
+	}
     struct timeval start, end; // Declare time structs for execution duration measurement
     gettimeofday(&start, NULL); // Record command start time
 
