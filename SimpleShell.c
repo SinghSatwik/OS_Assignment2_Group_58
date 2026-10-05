@@ -8,6 +8,7 @@
 #include <time.h>
 #include <signal.h>
 
+// Store information about each executed command
 typedef struct{
     char command[1024]; 
     pid_t* pids; 
@@ -19,8 +20,8 @@ typedef struct{
 commandEntry history[100]; 
 int count=0; 
 
+// Calculate number of digits
 int length(int n) {
-    //length of integer
     if (n == 0) {
         return 1;
     }
@@ -33,6 +34,7 @@ int length(int n) {
     return l;
 }
 
+// Display command history
 void show_history(){
 
     int c=length(count); 
@@ -41,12 +43,15 @@ void show_history(){
         printf("%d   %s\n", i+1, history[i].command); 
     }
 }
+
+// Display process and execution information
 void display_info(){
     int c=length(count);
     if (c>3){
         printf("%*s", c-3,"");
     }
-    printf("PID   Start_time                 Duration   Commmand\n");
+    printf("%-8s %-29s %-15s %s\n",
+      "PID", "Start_time", "Duration", "Command");
     for (int i = 0; i < count; i++){
         int l=length(i);
         if (l<3 && c<3){
@@ -61,9 +66,12 @@ void display_info(){
         for (int j = 0; j < history[i].pid_count; j++){
             printf("%d ",history[i].pids[j]);
         }
-        printf("   %s   %f   %s\n", t, history[i].duration, history[i].command);
+    printf("%-29s %-15.6f %s\n",
+      t, history[i].duration, history[i].command);
     }
 }
+
+// Free memory used by history
 void cleanup_history(){
     //cleanup history pid mallocs
     for (int i = 0; i < count; i++){
@@ -72,18 +80,22 @@ void cleanup_history(){
         }
     }
 }
+
+// Handle Ctrl+C
 static void my_handler(int signal){
+    (void) signal;
     printf("caught ctrl+c/ SIGINT signal\n");
     display_info();
     cleanup_history();
     exit(0);
 }
 
+// Split command into arguments
 char** read_command(char* command){
     char** args= malloc(sizeof(char*) * 64);
     if(!args){
         perror("Memory allocation failed");
-        exit(0);
+        exit(1);
     }
     int i=0;
     for(char* token =strtok(command," \t\n");token!=NULL && i<63; token=strtok(NULL," \t\n")){
@@ -94,11 +106,16 @@ char** read_command(char* command){
 
 }
 
+// Save execution information
 static void log_to_history(pid_t* pids, int pid_count, struct timeval *start, struct timeval *end) {
 
     history[count].pid_count = pid_count; 
     history[count].pids = malloc(pid_count * sizeof(pid_t)); 
-
+    if (history[count].pids == NULL) {
+        perror("malloc");
+        history[count].pid_count = 0;
+        return;
+    }
     for (int j = 0; j < pid_count; j++) { 
         history[count].pids[j] = pids[j];
     } 
@@ -109,12 +126,12 @@ static void log_to_history(pid_t* pids, int pid_count, struct timeval *start, st
 
 } 
 
+// Execute a single command
 static int run_single_command(char* cmd_str) {
-
     char** args = read_command(cmd_str); 
 	if (args[0] == NULL) {
-    free(args);
-    return 1;
+        free(args);
+        return 1;
 	}
     struct timeval start, end; 
     gettimeofday(&start, NULL); 
@@ -126,13 +143,14 @@ static int run_single_command(char* cmd_str) {
         gettimeofday(&end, NULL); 
         pid_t self_pid = getpid(); 
         log_to_history(&self_pid, 1, &start, &end); 
+        free(args);
         return 1; 
     } 
 
     pid_t pid = fork(); 
     if (pid < 0) { 
         perror("Could not create child process"); 
-        exit(0);
+        exit(1);
     } 
 
     if (pid == 0) { 
@@ -141,17 +159,19 @@ static int run_single_command(char* cmd_str) {
             exit(0); 
         } 
         execvp(args[0], args); 
-        perror("This should never have executed!!"); 
-        exit(0); 
+        perror("execvp,This should never have executed"); 
+        exit(1); 
     } 
 
     wait(NULL); 
     gettimeofday(&end, NULL); 
     log_to_history(&pid, 1, &start, &end); 
+    free(args);
 
     return 1; 
 } 
 
+// Execute commands connected by pipes
 static int run_pipeline(char** commands, int num_cmds) {
     int num_pipes = num_cmds - 1; 
     int fd[num_pipes * 2]; 
@@ -160,7 +180,7 @@ static int run_pipeline(char** commands, int num_cmds) {
     for (int j = 0; j < num_pipes; j++) { 
         if (pipe(fd + j * 2) < 0) {
             perror("pipe didnt work!"); 
-            exit(0); 
+            exit(1); 
         } 
     }
 
@@ -171,7 +191,7 @@ static int run_pipeline(char** commands, int num_cmds) {
         pid_t child = fork(); 
         if (child < 0) { 
             perror("Could not create child!"); 
-            exit(0); 
+            exit(1); 
         } 
 
         if (child == 0) { 
@@ -183,7 +203,7 @@ static int run_pipeline(char** commands, int num_cmds) {
             char** args = read_command(commands[p_no]); 
             execvp(args[0], args); 
             perror("child not executing command!"); 
-            exit(0); 
+            exit(1); 
         } 
 
         pids[p_no] = child; 
@@ -198,7 +218,7 @@ static int run_pipeline(char** commands, int num_cmds) {
     return 1; 
 }
 
-
+// Decide between single command and pipeline
 int create_process_and_run(char* command) {
     char* commands[16]; 
     int cmd_count = 0;
@@ -216,21 +236,36 @@ int create_process_and_run(char* command) {
     } 
 } 
 
+// Start command execution
 int launch(char* command){
     int status;
     status=create_process_and_run(command);
     return status;
 }
 
+// Main shell loop
 void shell_loop(){
     int status;
     do{
-        printf("OS_G58:~$");
+        printf("OS_Group58:~$");
         char* command = malloc(1024*sizeof(char));
-        fgets(command,1024,stdin);
-        printf("you entered: %s", command);
-        if(strcmp(command,"exit\n")==0){
+        if (command == NULL) {
+        perror("Memory allocation failed");
+        return;
+        }
+        if (fgets(command,1024,stdin) == NULL) {
+            free(command);
+            return;
+        }
+        command[strcspn(command, "\n")] = '\0';
+        if(strcmp(command,"exit")==0){
             display_info();
+            free(command);
+            return;
+        }
+        if (count >= 100) {
+            printf("History limit reached.\n");
+            free(command);
             return;
         }
         strcpy(history[count].command, command);
@@ -239,6 +274,8 @@ void shell_loop(){
 		free(command); 
     }while(status);
 }
+
+// Set up Ctrl+C handler
 int main(){
 	struct sigaction sig;
 	memset(&sig,0,sizeof(sig));
